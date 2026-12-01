@@ -261,7 +261,6 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
       <p class="lede">A model is worth it when nothing cheaper scores as well on the <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> <span class="m-label">Intelligence Index</span>.</p>
     </div>
     <div class="controls">
-      <div class="segmented" role="group" aria-label="Score"><button type="button" data-metric="intelligence" aria-pressed="true">Intelligence</button><button type="button" data-metric="coding" aria-pressed="false">Coding</button></div>
       <div class="fb-item">
         <button type="button" class="filters-btn fb-btn" id="filters-btn" aria-expanded="false" aria-controls="pop-filters"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 4h10M4 7h6M6 10h2"/></svg>Filters<span class="badge" id="f-badge" hidden></span></button>
         <div class="fb-pop filters" id="pop-filters" hidden>
@@ -302,11 +301,11 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
 <script src="shared.js"></script>
 <script>
 // Data: data/models.csv (scripts/update-pricing.mjs) and data/scores.csv (scripts/update-scores.mjs).
-const NUMERIC = ['input', 'cachedInput', 'cacheWrite', 'output', 'intelligence', 'coding'];
-// Score switch: column in data/scores.csv → labels.
+const NUMERIC = ['input', 'cachedInput', 'cacheWrite', 'output', 'intelligence'];
+// Score: column in data/scores.csv → labels. Artificial Analysis no longer publishes a Coding Index,
+// so old ?score=coding links and saved views fall back to Intelligence.
 const METRICS = {
   intelligence: { label: 'Intelligence Index', short: 'Intelligence' },
-  coding: { label: 'Coding Index', short: 'Coding' },
 };
 
 function parseCSV(text) {
@@ -360,7 +359,6 @@ function init(ALL, SCORES, meta, scoresMeta) {
   const DEFAULT = ALL.filter(m => m.tier === 'default').map(m => ({ ...m, score: scoreOf.get(m.model) || {} }));
   const MODELS = DEFAULT.filter(m => Object.keys(METRICS).some(k => m.score[k] != null));
   const hasScore = m => m.score[state.metric] != null;
-  const otherMetric = () => Object.keys(METRICS).find(k => k !== state.metric);
 
   const present = new Set(MODELS.map(m => m.provider));
   const PROVIDERS = [
@@ -399,7 +397,7 @@ function init(ALL, SCORES, meta, scoresMeta) {
   state.fp = narrowTo(PROVIDERS.map(p => p.name), CopilotShared.restore(PROVIDERS.map(p => p.name), shared.active, shared.known));
   state.fc = narrowTo(CATEGORIES, CopilotShared.restore(CATEGORIES, shared.cats, shared.knownCats));
   const focusModel = CopilotShared.takeFocus();
-  // A shared link (?score=coding&in=80) wins over the saved state.
+  // A shared link (?in=80) wins over the saved state.
   const query = new URLSearchParams(location.search);
   if (query.has('in') && validPct(Number(query.get('in')))) state.inPct = Number(query.get('in'));
   if (query.get('score') in METRICS) state.metric = query.get('score');
@@ -457,7 +455,6 @@ function init(ALL, SCORES, meta, scoresMeta) {
 
   function render() {
     const k = state.metric, label = METRICS[k].label;
-    document.querySelectorAll('[data-metric]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.metric === k)));
     document.querySelectorAll('.m-label').forEach(n => { n.textContent = n.closest('.heads') ? METRICS[k].short : label; });
     document.querySelectorAll('[data-sort]').forEach(b => {
       const on = b.dataset.sort === state.sort;
@@ -526,7 +523,7 @@ function init(ALL, SCORES, meta, scoresMeta) {
       const c = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
       return c * state.dir || b.s - a.s || a.price - b.price;
     });
-    const sMax = Math.max(k === 'intelligence' ? 60 : 90, ...pts.map(p => p.s));
+    const sMax = Math.max(60, ...pts.map(p => p.s));
     const pMax = Math.sqrt(Math.max(...pts.map(p => p.price)));
     const row = p => {
       const on = fs.has(p), d = on ? null : beater(p);
@@ -574,8 +571,6 @@ function init(ALL, SCORES, meta, scoresMeta) {
   }
 
   // Controls
-  document.querySelectorAll('[data-metric]').forEach(b =>
-    b.addEventListener('click', () => { state.metric = b.dataset.metric; render(); }));
   document.querySelectorAll('[data-sort]').forEach(b => b.addEventListener('click', () => {
     const key = b.dataset.sort;
     if (state.sort === key) state.dir = -state.dir; else { state.sort = key; state.dir = SORT_DIR[key]; }
@@ -607,7 +602,6 @@ function init(ALL, SCORES, meta, scoresMeta) {
   // Arriving from another page (?focus=<model>): make sure its row is in view, then point to it.
   if (focusModel) {
     const m = DEFAULT.find(o => o.model === focusModel);
-    if (m && !hasScore(m) && m.score[otherMetric()] != null) state.metric = otherMetric();
     if (m && hasScore(m)) {
       if (state.fp.size) state.fp.add(m.provider);
       if (state.fc.size) state.fc.add(m.category);

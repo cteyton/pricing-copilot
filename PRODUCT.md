@@ -34,13 +34,13 @@ Built on GitHub's own Copilot price list (refreshed daily) joined to Artificial 
 - UI language: English (confirmed, including the start page).
 - Pages: start page (`index.html`, simple view), then 1 · Cost & value (`cost.html`), 2 · Budget (`tokens.html`), 3 · Compare (`compare.html`), 4 · Timeline (`timeline.html`). `performance.html` redirects to `cost.html`.
 - Prices change; recommendations must be derived from the data at load time, never hard-coded model names.
-- Scores are benchmarks (coding, general intelligence), not measurements of the start page's tasks; say so wherever a recommendation leans on them.
+- Scores are benchmarks (general intelligence), not measurements of the start page's tasks; say so wherever a recommendation leans on them.
 - Promotional prices (a `note` mentioning a promotion) must be flagged where they drive a recommendation.
 
 ## Evidence on Hand
 
 - `data/models.csv`: GitHub Copilot list prices per model and tier.
-- `data/scores.csv`: Artificial Analysis Coding and Intelligence indexes (attribution required).
+- `data/scores.csv`: Artificial Analysis Intelligence Index (attribution required). Artificial Analysis stopped publishing its Coding Index in November 2026.
 - `data/release-dates.csv`: provider release dates (hand-maintained). There is no price history: the timeline uses today's prices.
 - No user research, testimonials or usage telemetry: do not invent usage numbers beyond the stated 50K-token request assumption.
 

@@ -362,7 +362,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 <script>
 // Data: data/models.csv (prices, USD per 1M tokens) and data/scores.csv (Artificial Analysis).
 // Every suggestion is computed here from those files; no model name is hard-coded.
-const NUMERIC = ['input', 'cachedInput', 'cacheWrite', 'output', 'coding', 'intelligence'];
+const NUMERIC = ['input', 'cachedInput', 'cacheWrite', 'output', 'intelligence'];
 
 function parseCSV(text) {
   const out = [];
@@ -411,21 +411,21 @@ const ROLES = [
     { id: 'rewrite', name: 'rewrite, summarize or translate', ex: 'Polish an email, sum up meeting notes, translate a spec.', index: 'intelligence', level: .6 },
     { id: 'stories', name: 'write user stories and acceptance criteria', ex: 'Turn a need into stories, Gherkin scenarios or test cases.', index: 'intelligence', level: .8 },
     { id: 'analyze', name: 'analyze specs and documents', ex: 'Spot gaps and contradictions, compare versions, assess the impact of a change.', index: 'intelligence', level: .9 },
-    { id: 'code-qa', name: 'ask questions about the code', ex: 'Find where a business rule lives, explain what a screen or function does.', index: 'coding', level: .85 },
-    { id: 'sql', name: 'write SQL, scripts or small fixes', ex: 'Query data, automate a spreadsheet chore, fix a label in the app.', index: 'coding', level: .92 },
+    { id: 'code-qa', name: 'ask questions about the code', ex: 'Find where a business rule lives, explain what a screen or function does.', index: 'intelligence', level: .85 },
+    { id: 'sql', name: 'write SQL, scripts or small fixes', ex: 'Query data, automate a spreadsheet chore, fix a label in the app.', index: 'intelligence', level: .92 },
     { id: 'hard', name: 'crack a problem other models got wrong', ex: 'A tricky analysis or bug where a lighter model kept missing the point.', index: 'intelligence', level: .98 },
   ] },
   { id: 'dev', name: 'Developer', first: 'feature', tasks: [
-    { id: 'explain', name: 'explain code, write docs or commit messages', ex: 'Walk through an unfamiliar module, write a docstring, a README section or a commit message.', index: 'coding', level: .75 },
-    { id: 'tests', name: 'write tests', ex: 'Cover a function and its edge cases, fix a broken assertion, add a regression test.', index: 'coding', level: .85 },
-    { id: 'review', name: 'review a change or refactor', ex: 'Spot bugs in a pull request; rename, extract or simplify without changing behavior.', index: 'coding', level: .9 },
-    { id: 'debug', name: 'debug a failure', ex: 'Read a stack trace or a failing CI run, find the root cause, propose the fix.', index: 'coding', level: .92 },
-    { id: 'feature', name: 'build a feature across several files', ex: 'Agent mode reads the codebase, edits several files, runs the build and the tests.', index: 'coding', level: .95 },
-    { id: 'dev-hard', name: 'plan architecture or fix a stubborn bug', ex: 'Plan a migration, untangle concurrency, crack a fix lighter models kept missing.', index: 'coding', level: .98 },
+    { id: 'explain', name: 'explain code, write docs or commit messages', ex: 'Walk through an unfamiliar module, write a docstring, a README section or a commit message.', index: 'intelligence', level: .75 },
+    { id: 'tests', name: 'write tests', ex: 'Cover a function and its edge cases, fix a broken assertion, add a regression test.', index: 'intelligence', level: .85 },
+    { id: 'review', name: 'review a change or refactor', ex: 'Spot bugs in a pull request; rename, extract or simplify without changing behavior.', index: 'intelligence', level: .9 },
+    { id: 'debug', name: 'debug a failure', ex: 'Read a stack trace or a failing CI run, find the root cause, propose the fix.', index: 'intelligence', level: .92 },
+    { id: 'feature', name: 'build a feature across several files', ex: 'Agent mode reads the codebase, edits several files, runs the build and the tests.', index: 'intelligence', level: .95 },
+    { id: 'dev-hard', name: 'plan architecture or fix a stubborn bug', ex: 'Plan a migration, untangle concurrency, crack a fix lighter models kept missing.', index: 'intelligence', level: .98 },
   ] },
 ];
 const TASKS = ROLES.flatMap(r => r.tasks.map(t => ({ ...t, role: r.id })));
-const INDEX_LABEL = { intelligence: 'reasoning and writing', coding: 'coding' };
+const INDEX_LABEL = { intelligence: 'general intelligence' };
 const DEFAULT_CREDITS = 6000;
 const STORE = 'copilot-start';
 
@@ -450,7 +450,7 @@ function init(ROWS, SCORES, meta) {
       name: m.model, provider: m.provider, promo,
       input: m.input, output: m.output, blendedUSD,
       perRequest: blendedUSD * REQUEST_TOKENS / 1e6 / CREDIT_USD,
-      coding: num(s.coding), intelligence: num(s.intelligence),
+      intelligence: num(s.intelligence),
     };
   });
   // Older versions: a model is superseded when the same provider ships the same line
@@ -466,7 +466,6 @@ function init(ROWS, SCORES, meta) {
   });
   const CURRENT = MODELS.filter(m => !m.newer);
   const TOP = {
-    coding: Math.max(...CURRENT.map(m => m.coding ?? -Infinity)),
     intelligence: Math.max(...CURRENT.map(m => m.intelligence ?? -Infinity)),
   };
 

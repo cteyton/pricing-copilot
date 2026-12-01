@@ -275,7 +275,7 @@ Two shape families. **Pills** (999px) are for things you press: filter buttons, 
 The band between the intro and the content, bounded by rules above and below. Assumptions (Budget, Mix, Threshold) come first, then a 1px divider, then model filters (Provider, Class, Long-context). The "Showing N of M" count and Reset sit at the right edge. Each button opens a floating panel with a 13px/500 heading (with its glossary "?"), the control itself, and at most one 12px hint. One panel is open at a time; Esc or a click outside closes it and focus returns to the button.
 
 ### Chart toolbar
-A row of labelled segmented controls directly above the legend and chart, for settings that change how the chart is drawn (Price/Score, Coding/Intelligence, Linear/Log, Month/Working day, ordering). Labels are 13px Ink Faint and hide under 640px.
+A row of labelled segmented controls directly above the legend and chart, for settings that change how the chart is drawn (Price/Score, Linear/Log, Month/Working day, ordering). Labels are 13px Ink Faint and hide under 640px.
 
 ## Do's and Don'ts
 

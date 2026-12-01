@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Fetches model benchmarks from the Artificial Analysis free API and regenerates data/scores.csv:
-// a Coding Index and an Intelligence Index per Copilot model, matched through data/aa-mapping.json
-// (or by its own name when unmapped).
-// Each index picks its own variant: a model can have an Intelligence score at High but no Coding score there.
+// Fetches model benchmarks from the Artificial Analysis free API (paginated) and regenerates data/scores.csv:
+// an Intelligence Index per Copilot model, matched through data/aa-mapping.json (or by its own name when unmapped).
+// Artificial Analysis stopped publishing a Coding Index in November 2026 (the API field is always null).
+// A model the API has no score for yet falls back to its public page (artificialanalysis.ai/models/<slug>),
+// which embeds the same index per effort variant. That parsing depends on the site's markup: failures only warn.
 // data/scores-meta.json is only rewritten when the data changes.
 //
 // Usage: node --env-file=.env scripts/update-scores.mjs
-// Needs ARTIFICIAL_INTELLIGENCE_API_KEY. SCORES_SOURCE=<local path> parses a saved API response instead (tests).
+// Needs ARTIFICIAL_INTELLIGENCE_API_KEY. SCORES_SOURCE=<local path> parses a saved { data: [...] } response
+// instead (tests); the page fallback still runs online.
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -14,7 +16,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PAGE = 'https://artificialanalysis.ai/';
-const SOURCE = 'https://artificialanalysis.ai/api/v2/data/llms/models';
+const SOURCE = 'https://artificialanalysis.ai/api/v2/language/models/free';
+const MAX_PAGES = 20; // 200 models a page; the free tier allows 100 requests a day
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MODELS_PATH = join(ROOT, 'data', 'models.csv');
 const MAPPING_PATH = join(ROOT, 'data', 'aa-mapping.json');
@@ -23,7 +26,6 @@ const META_PATH = join(ROOT, 'data', 'scores-meta.json');
 
 // AA evaluation key per index; each gets <metric>, <metric>Effort, <metric>AaName, <metric>AaId columns.
 const METRICS = {
-  coding: 'artificial_analysis_coding_index',
   intelligence: 'artificial_analysis_intelligence_index',
 };
 const FIELDS = ['model', ...Object.keys(METRICS).flatMap(k => [k, `${k}Effort`, `${k}AaName`, `${k}AaId`])];
@@ -38,9 +40,52 @@ async function load() {
   if (process.env.SCORES_SOURCE) return JSON.parse(await readFile(process.env.SCORES_SOURCE, 'utf8'));
   const key = process.env.ARTIFICIAL_INTELLIGENCE_API_KEY;
   if (!key) fail('ARTIFICIAL_INTELLIGENCE_API_KEY is not set (run with node --env-file=.env)');
-  const res = await fetch(SOURCE, { headers: { 'x-api-key': key } });
-  if (!res.ok) fail(`HTTP ${res.status} on ${SOURCE}`);
-  return res.json();
+  const data = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const url = `${SOURCE}?page=${page}`;
+    const res = await fetch(url, { headers: { 'x-api-key': key } });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      fail(`HTTP ${res.status} on ${url}${body.message ? `: ${body.message}` : ''}`);
+    }
+    const json = await res.json();
+    if (!Array.isArray(json.data)) fail(`unexpected response on ${url}`);
+    data.push(...json.data);
+    if (!json.pagination?.has_more) return { data };
+  }
+  fail(`more than ${MAX_PAGES} pages on ${SOURCE}`);
+}
+
+// Fallback for a model the API doesn't score yet. Its public page embeds two lists: the variants
+// ("id":"<uuid>","slug":"gemini-4-neon-high","name":"Gemini 4 Neon (High)",…) and their scores
+// ("name":"Gemini 4 Neon (High)",…,"intelligenceIndex":59.82,…). Both are joined on the variant name.
+// Returns pseudo API rows (Intelligence Index only), or [] when the page is missing or unreadable.
+const slugOf = base => base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+async function fromPage(base) {
+  const url = `${PAGE}models/${slugOf(base)}`;
+  let html;
+  try {
+    const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' } });
+    if (!res.ok) return [];
+    html = (await res.text()).replace(/\\"/g, '"');
+  } catch { return []; }
+  const isVariant = name => name === base || name.startsWith(`${base} (`);
+  const ids = new Map();
+  for (const [, id, name] of html.matchAll(/"id":"([0-9a-f-]{36})","slug":"[^"]*","name":"([^"]*)"/g)) {
+    if (isVariant(name) && !ids.has(name)) ids.set(name, id);
+  }
+  // A score belongs to the name before it only if no other name of this model comes in between.
+  const values = new Map();
+  const re = new RegExp(`"name":"(${escRe(base)}(?: \\([^"]*\\))?)"`, 'g');
+  const hits = [...html.matchAll(re)];
+  hits.forEach((h, i) => {
+    const stop = hits[i + 1]?.index ?? html.length;
+    const v = html.slice(h.index, stop).match(/"intelligenceIndex":(-?[\d.]+)/)?.[1];
+    if (v != null && !values.has(h[1])) values.set(h[1], Math.round(Number(v) * 10) / 10);
+  });
+  return [...values].filter(([name]) => ids.has(name)).map(([name, v]) =>
+    ({ id: ids.get(name), name, evaluations: { [METRICS.intelligence]: v }, fromPage: true }));
 }
 
 // "Claude Opus 5.5 (High, Default Fallback)" → "High"; "Claude Sonnet 5 (Non-reasoning, High)" → "Non-reasoning".
@@ -108,7 +153,19 @@ async function main() {
   for (const m of copilot) {
     if (m in mapping) continue;
     if (Object.values(METRICS).some(key => pick(data, m, key))) mapping[m] = m;
-    else console.warn(`! ${m}: not in data/aa-mapping.json, and no "${m}" on Artificial Analysis`);
+  }
+
+  // Not scored by the API yet: try the model's public page (mapped models, then unmapped ones under their own name).
+  for (const model of copilot) {
+    const base = mapping[model] === undefined ? model : mapping[model];
+    if (base == null || Object.values(METRICS).every(key => pick(data, base, key))) continue;
+    const extra = await fromPage(base);
+    if (extra.length) {
+      data.push(...extra);
+      mapping[model] = base;
+    } else if (!(model in mapping)) {
+      console.warn(`! ${model}: not in data/aa-mapping.json, and no "${model}" on Artificial Analysis`);
+    }
   }
 
   const rows = [];
@@ -120,6 +177,7 @@ async function main() {
       const v = pick(data, base, key);
       if (!v) { console.warn(`! ${model}: no "${base}" with ${k} index on Artificial Analysis yet`); continue; }
       Object.assign(row, { [k]: v.m.evaluations[key], [`${k}Effort`]: v.effort, [`${k}AaName`]: v.m.name, [`${k}AaId`]: v.m.id });
+      if (v.m.fromPage) console.log(`  ${model}: ${k} ${v.m.evaluations[key]} (${v.effort}) from model page`);
     }
     if (Object.keys(METRICS).some(k => row[k] != null)) rows.push(row);
   }

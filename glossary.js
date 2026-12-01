@@ -18,11 +18,11 @@
     maxDay: ['Max requests a day', 'The most agent requests you can send every working day and still have credits on the last day of the month: monthly budget ÷ 22 working days ÷ credits per request. Below your pace, the model runs out early.'],
     runwayUse: ['Credits at this pace', 'Credits per request (50,000 tokens at the mix) × requests a day × 22 working days. Cheap models use only a small share of the budget; the others show the day the credits run out.'],
     request: ['Agent request', 'Counted as 50,000 tokens: one agent step that sends files and history and gets an answer. Real sizes vary widely.'],
-    index: ['Artificial Analysis index', 'A composite benchmark score: higher is better. Coding Index covers coding tasks; Intelligence Index adds reasoning, knowledge and maths.'],
+    index: ['Intelligence Index', 'Artificial Analysis\u2019s composite benchmark score across many tests: higher is better. A guide to how capable a model is, not a measure of your own tasks.'],
     frontier: ['Pareto frontier', 'Models that no cheaper model beats on the score. A model below the line has a cheaper alternative that scores at least as well.'],
     cached: ['Cached input', 'Input the provider has seen recently (the same files and history at the start of the prompt) and reuses, billed at a fraction of the input price. Agents resend a lot of the same context, so much of their input can be cached.'],
     cachewrite: ['Cache write', 'What some providers charge to store a prompt prefix the first time, so later requests can read it at the cached price. Empty when GitHub lists no such charge.'],
-    perdollar: ['Coding points per 100 credits', 'Coding Index divided by the blended price per million tokens, in hundreds of credits: how much benchmark score 100 credits ($1) buy. Higher is better value, not a better model.'],
+    perdollar: ['Intelligence points per 100 credits', 'Intelligence Index divided by the blended price per million tokens, in hundreds of credits: how much benchmark score 100 credits ($1) buy. Higher is better value, not a better model.'],
     log: ['Log scale', 'Each step right multiplies the price (×2, ×10) instead of adding to it, so cheap and pricey models fit on one axis.'],
     quality: ['Quality', 'A model\u2019s benchmark score (Artificial Analysis) next to the best Copilot model on the same benchmark: 5 dots means within 5% of the best, 1 dot means under 60%. Benchmarks are a guide, not a measure of your own tasks.'],
   };

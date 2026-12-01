@@ -356,9 +356,9 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
   </div>
 
   <header class="intro">
-    <h1 id="h1">How fast is <span id="h-metric">coding ability</span> getting cheaper?</h1>
-    <p class="lede" id="lede-price">Each dot is a Copilot model at its release date, by blended <span class="gl-t">price<button class="gl" data-gl="blended"></button></span>. Faded: below <span class="t-min">70</span> on the <span class="m-label">Coding Index</span><button class="gl" data-gl="index"></button>.</p>
-    <p class="lede" id="lede-score" hidden>Each dot is a Copilot model at its release date, by its <span class="m-label">Coding Index</span><button class="gl" data-gl="index"></button>.</p>
+    <h1 id="h1">How fast is <span id="h-metric">intelligence</span> getting cheaper?</h1>
+    <p class="lede" id="lede-price">Each dot is a Copilot model at its release date, by blended <span class="gl-t">price<button class="gl" data-gl="blended"></button></span>. Faded: below <span class="t-min">40</span> on the <span class="m-label">Intelligence Index</span><button class="gl" data-gl="index"></button>.</p>
+    <p class="lede" id="lede-score" hidden>Each dot is a Copilot model at its release date, by its <span class="m-label">Intelligence Index</span><button class="gl" data-gl="index"></button>.</p>
   </header>
 
   <div class="fbar" role="group" aria-label="Assumptions and filters">
@@ -417,7 +417,6 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
     <p class="takeaway" id="takeaway" aria-live="polite"></p>
     <div class="toolbar" role="group" aria-label="Chart">
       <div class="tb-group"><span class="tb-k"><span id="fl-view">Show</span></span><div class="segmented" role="group" aria-labelledby="fl-view"><button type="button" data-view="price" aria-pressed="true">Price</button><button type="button" data-view="score" aria-pressed="false">Score</button></div></div>
-      <div class="tb-group"><span class="tb-k"><span id="fl-metric">Score</span><button class="gl" data-gl="index"></button></span><div class="segmented" role="group" aria-labelledby="fl-metric"><button type="button" data-metric="coding" aria-pressed="true">Coding</button><button type="button" data-metric="intelligence" aria-pressed="false">Intelligence</button></div></div>
     </div>
     <div class="summary" id="legend"></div>
 
@@ -436,7 +435,7 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
       <div class="explain">
         <p><b>Date.</b> The day the provider released the model (<code>data/release-dates.csv</code>), not the day it reached Copilot.</p>
         <p><b>Price.</b> GitHub’s list price per million input and output tokens, blended by the mix: <code>r × input + (1 − r) × output</code>, with <code>r</code> = 90% by default. Default tier only: long-context rates and caching are left out. It is <b>today’s</b> price for every model: we don’t keep a price history, so a model whose price changed since launch is shown at its current price.</p>
-        <p><b>Score.</b> An <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> index, picked with the Score switch: <b>Coding</b> (default) or <b>Intelligence</b>, the broader one, often published sooner for new models. Models without the selected index can’t pass the threshold: they are hollow on the Price view and listed under the chart on the Score view.</p>
+        <p><b>Score.</b> The <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> Intelligence Index, a composite of many benchmark tests. Models without it can’t pass the threshold: they are hollow on the Price view and listed under the chart on the Score view.</p>
         <p><b>Threshold.</b> On the Price view, models scoring below it are faded. The sentence above the chart compares the cheapest model reaching it today with the first one that did.</p>
         <ul>
           <li>Copilot drops older models, so the timeline only starts with the oldest model it still offers: the trend over a longer period isn’t visible here.</li>
@@ -449,7 +448,7 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
       <summary>Show as a table</summary>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Model</th><th>Provider</th><th>Class</th><th>Released</th><th class="num">Blended credits / 1M</th><th class="num m-label">Coding Index</th></tr></thead>
+          <thead><tr><th>Model</th><th>Provider</th><th>Class</th><th>Released</th><th class="num">Blended credits / 1M</th><th class="num m-label">Intelligence Index</th></tr></thead>
           <tbody id="tbody"></tbody>
         </table>
       </div>
@@ -467,11 +466,11 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
 <script>
 // Data: data/models.csv, data/scores.csv, and the release dates in data/release-dates.csv,
 // matched to Copilot names through data/release-mapping.json (checked by scripts/check-release-dates.mjs).
-const NUMERIC = ['input', 'cachedInput', 'cacheWrite', 'output', 'intelligence', 'coding'];
-// Score switch: column in data/scores.csv → labels, and the default threshold (a score most recent
-// mid-priced models reach).
+const NUMERIC = ['input', 'cachedInput', 'cacheWrite', 'output', 'intelligence'];
+// Score: column in data/scores.csv → labels, and the default threshold (a score most recent
+// mid-priced models reach). Artificial Analysis no longer publishes a Coding Index, so old
+// ?score=coding links and saved views fall back to Intelligence.
 const METRICS = {
-  coding: { label: 'Coding Index', headline: 'coding ability', short: 'coding', min: 70 },
   intelligence: { label: 'Intelligence Index', headline: 'intelligence', short: 'intelligence', min: 40 },
 };
 const VIEWS = ['price', 'score'];
@@ -535,7 +534,6 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
   });
   const DATED = DEFAULT.filter(m => m.t != null);
   const UNDATED = DEFAULT.filter(m => m.t == null);
-  const otherMetric = () => Object.keys(METRICS).find(k => k !== state.metric);
 
   const present = new Set(DATED.map(m => m.provider));
   const PROVIDERS = [
@@ -561,7 +559,7 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
   const DEFAULT_IN = 90;
   const STORE = 'copilot-timeline-view';
   const DEFAULT_VIEW = 'price';
-  const DEFAULT_METRIC = 'coding';
+  const DEFAULT_METRIC = 'intelligence';
   const defaultMins = () => Object.fromEntries(Object.entries(METRICS).map(([k, v]) => [k, v.min]));
   const state = { view: DEFAULT_VIEW, metric: DEFAULT_METRIC, min: defaultMins(), inPct: DEFAULT_IN,
     active: new Set(PROVIDERS.map(p => p.name)), cats: new Set(CATEGORIES) };
@@ -586,7 +584,8 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
   const query = new URLSearchParams(location.search);
   if (VIEWS.includes(query.get('y'))) state.view = query.get('y');
   if (query.get('score') in METRICS) state.metric = query.get('score');
-  if (query.has('min') && validPct(Number(query.get('min')))) state.min[state.metric] = Number(query.get('min'));
+  // A threshold from an old ?score=coding link was on another scale: drop it.
+  if (query.has('min') && query.get('score') !== 'coding' && validPct(Number(query.get('min')))) state.min[state.metric] = Number(query.get('min'));
   if (query.has('in') && validPct(Number(query.get('in')))) state.inPct = Number(query.get('in'));
 
   const save = () => {
@@ -719,14 +718,13 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
       ? 'Models scoring below this are faded'
       : 'Dashed line on the chart';
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
-    document.querySelectorAll('[data-metric]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.metric === k)));
     document.querySelectorAll('.m-label').forEach(n => { n.textContent = label; });
     document.querySelectorAll('.t-min').forEach(n => { n.textContent = min; });
     $('lede-price').hidden = !byPrice;
     $('lede-score').hidden = byPrice;
     $('h1').replaceChildren(...(byPrice
       ? ['How fast is ', el('span', null, METRICS[k].headline), ' getting cheaper?']
-      : ['How fast are models getting better at ', el('span', null, k === 'coding' ? 'coding' : 'everything'), '?']));
+      : ['How fast are models getting better at ', el('span', null, 'everything'), '?']));
     $('svg-title').textContent = byPrice
       ? `Copilot models by release date and blended price, with the cheapest model scoring at least ${min} on the ${label} over time`
       : `Copilot models by release date and ${label}, with the best score over time`;
@@ -986,8 +984,6 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
   // Controls
   document.querySelectorAll('[data-view]').forEach(b =>
     b.addEventListener('click', () => { state.view = b.dataset.view; render(); }));
-  document.querySelectorAll('[data-metric]').forEach(b =>
-    b.addEventListener('click', () => { state.metric = b.dataset.metric; render(); }));
   $('min').addEventListener('input', e => {
     const v = Number(e.target.value);
     if (e.target.value !== '' && validPct(v)) { state.min[state.metric] = v; render(); }
@@ -1033,13 +1029,11 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
   const fontsReady = document.fonts ? document.fonts.ready.then(() => render()) : Promise.resolve();
 
   // Arriving from another page (?focus=<model>): show and pin its dot. On the Score view, a model
-  // without the index switches to the other index, else to the Price view, where every dated model is drawn.
+  // without the index switches to the Price view, where every dated model is drawn.
   if (focusModel) fontsReady.then(() => {
     const m = DATED.find(o => o.model === focusModel);
     if (!m) return;
-    if (state.view === 'score' && m.score[state.metric] == null) {
-      if (m.score[otherMetric()] != null) state.metric = otherMetric(); else state.view = 'price';
-    }
+    if (state.view === 'score' && m.score[state.metric] == null) state.view = 'price';
     state.active.add(m.provider);
     state.cats.add(m.category);
     render();

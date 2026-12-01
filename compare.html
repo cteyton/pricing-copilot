@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Compare Copilot Models</title>
-<meta name="description" content="Two to five GitHub Copilot models side by side: Artificial Analysis Intelligence and Coding Index, input, cached input, cache write and output prices, long-context rates and cost per agent request.">
+<meta name="description" content="Two to five GitHub Copilot models side by side: Artificial Analysis Intelligence Index, input, cached input, cache write and output prices, long-context rates and cost per agent request.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%221%22 y=%229%22 width=%223%22 height=%226%22 rx=%221%22 fill=%22%232a78d6%22/%3E%3Crect x=%226.5%22 y=%225%22 width=%223%22 height=%2210%22 rx=%221%22 fill=%22%23eb6834%22/%3E%3Crect x=%2212%22 y=%221%22 width=%223%22 height=%2214%22 rx=%221%22 fill=%22%231baf7a%22/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -370,7 +370,7 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
         <p><b>Prices.</b> GitHub’s list prices in AI credits per million tokens (1 credit = $0.01), with the US dollar price in brackets. <b>Cached input</b> is what a token costs when the same prompt prefix was sent recently and the provider reuses it; <b>cache write</b> is what some providers charge to store that prefix the first time. Some models charge more per token once a single prompt passes a threshold: those rates are in the <b>Long context</b> section.</p>
         <p><b>Blended price.</b> <code>r × input + (1 − r) × output</code>, with <code>r</code> the input share of the mix (90% by default, as coding agents read far more than they write). Default tier, without caching.</p>
         <p><b>Agent request.</b> 50,000 tokens at the blended price: one agent step that sends files and history and gets an answer back, in AI credits.</p>
-        <p><b>Scores.</b> <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> Intelligence and Coding Index, at the effort named under each score (High when available). The rank counts every Copilot model with that index. <b>Coding points per 100 credits</b> is the Coding Index divided by the blended price of 1M tokens, counted in hundreds of credits; <b>on the frontier</b> means no cheaper Copilot model has a higher Coding Index at this mix (see <a href="cost.html">1 · Cost &amp; value</a>).</p>
+        <p><b>Scores.</b> <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a> Intelligence Index, at the effort named under the score (High when available). The rank counts every Copilot model with that index. <b>Intelligence points per 100 credits</b> is the Intelligence Index divided by the blended price of 1M tokens, counted in hundreds of credits; <b>on the frontier</b> means no cheaper Copilot model has a higher Intelligence Index at this mix (see <a href="cost.html">1 · Cost &amp; value</a>).</p>
         <p><b>Baseline.</b> Gaps are measured against the baseline column: ×N for prices (lower is better), points for scores. Click <i>Set as baseline</i> under a model to change it.</p>
       </div>
     </details>
@@ -386,7 +386,7 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
 <script src="shared.js"></script>
 <script>
 // Data: data/models.csv (scripts/update-pricing.mjs) and data/scores.csv (scripts/update-scores.mjs).
-const NUMERIC = ['input', 'cachedInput', 'cacheWrite', 'output', 'intelligence', 'coding'];
+const NUMERIC = ['input', 'cachedInput', 'cacheWrite', 'output', 'intelligence'];
 
 function parseCSV(text) {
   const out = [];
@@ -455,7 +455,7 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
   const score = v => (Math.round(v * 10) / 10).toFixed(1);
   const times = r => (r < 10 ? String(Math.round(r * 10) / 10) : String(Math.round(r))) + '×';
 
-  // State: URL (?m=…&m=…&base=1&in=80) > shared shortlist > a default of three top coders.
+  // State: URL (?m=…&m=…&base=1&in=80) > shared shortlist > a default of the top scorer of each class.
   const DEFAULT_IN = 90;
   const STORE = 'copilot-compare-view';
   const state = { models: [], base: 0, inPct: DEFAULT_IN, diffOnly: false };
@@ -478,10 +478,10 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
     state.models.push(focusModel);
   }
 
-  // The best Coding Index in each class, most capable class first.
+  // The best Intelligence Index in each class, most capable class first.
   function defaultPicks() {
-    return [...CAT_ORDER].reverse().map(c => MODELS.filter(m => m.category === c && m.score.coding != null)
-      .sort((a, b) => b.score.coding - a.score.coding)[0]?.model).filter(Boolean);
+    return [...CAT_ORDER].reverse().map(c => MODELS.filter(m => m.category === c && m.score.intelligence != null)
+      .sort((a, b) => b.score.intelligence - a.score.intelligence)[0]?.model).filter(Boolean);
   }
 
   const save = () => {
@@ -513,16 +513,16 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
   // Figures that depend on the mix, over every Copilot model (ranks and frontier aren't limited to the chosen ones).
   const blended = m => { const r = state.inPct / 100; return r * m.input + (1 - r) * m.output; };
   const request = m => blended(m) * CopilotShared.REQUEST_TOKENS / 1e6;
-  const perDollar = m => (m.score.coding != null ? m.score.coding / blended(m) : null);
+  const perDollar = m => (m.score.intelligence != null ? m.score.intelligence / blended(m) : null);
   const rankOf = (m, k) => {
     const all = MODELS.filter(o => o.score[k] != null);
     return m.score[k] == null ? null : { r: 1 + all.filter(o => o.score[k] > m.score[k]).length, n: all.length };
   };
   function frontierSet() {
-    const sorted = MODELS.filter(m => m.score.coding != null).sort((a, b) => blended(a) - blended(b) || b.score.coding - a.score.coding);
+    const sorted = MODELS.filter(m => m.score.intelligence != null).sort((a, b) => blended(a) - blended(b) || b.score.intelligence - a.score.intelligence);
     const out = new Set();
     let best = -Infinity;
-    for (const m of sorted) if (m.score.coding > best) { out.add(m); best = m.score.coding; }
+    for (const m of sorted) if (m.score.intelligence > best) { out.add(m); best = m.score.intelligence; }
     return out;
   }
   const noScore = m => (MAPPING[m.model] === null ? 'Not on Artificial Analysis' : 'Not scored yet by Artificial Analysis');
@@ -546,7 +546,6 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
       ] },
       { title: 'Scores', hint: 'Artificial Analysis, higher is better', rows: [
         scoreRow('intelligence', 'Intelligence Index'),
-        scoreRow('coding', 'Coding Index'),
       ] },
       { title: 'Prices', hint: 'AI credits per 1M tokens (US dollars)', rows: [
         price('Input', m => m.input, 'input'),
@@ -568,9 +567,9 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
       { title: `At your mix · ${state.inPct}% input`, hint: 'Default tier, no caching', rows: [
         price('Blended credits / 1M', blended, 'blended', null, { fmt: credits }),
         price('Credits per agent request', request, 'request', null, { fmt: credits }),
-        { label: 'Coding points per 100 credits', gl: 'perdollar', get: perDollar, fmt: v => (v < 100 ? v.toFixed(1) : String(Math.round(v))),
+        { label: 'Intelligence points per 100 credits', gl: 'perdollar', get: perDollar, fmt: v => (v < 100 ? v.toFixed(1) : String(Math.round(v))),
           better: 'high', gap: 'ratio', bar: true, na: noScore },
-        { label: 'On the frontier', gl: 'frontier', get: m => (m.score.coding == null ? null : front.has(m) ? 'Yes' : 'No'), na: noScore },
+        { label: 'On the frontier', gl: 'frontier', get: m => (m.score.intelligence == null ? null : front.has(m) ? 'Yes' : 'No'), na: noScore },
       ] },
       { title: 'Notes', rows: [
         { label: 'GitHub note', get: m => m.note, cls: 'note', na: () => 'No note' },
@@ -635,7 +634,7 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
     if (!chosen.length) {
       table.replaceChildren();
       const p = el('p', 'empty', 'No model chosen yet. Type a name in the box above, or ');
-      const btn = el('button', 'link-btn', 'start with three top coders');
+      const btn = el('button', 'link-btn', 'start with the top model of each class');
       btn.type = 'button';
       btn.addEventListener('click', () => { state.models = defaultPicks(); state.base = 0; render(); });
       p.append(btn, '.');
@@ -753,7 +752,7 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
     table.replaceChildren(cg, thead, tbody);
   }
 
-  // One sentence: the top coder, the cheapest at this mix and the gap between them.
+  // One sentence: the top scorer, the cheapest at this mix and the gap between them.
   function renderTakeaway() {
     const chosen = state.models.map(n => byName.get(n));
     const t = $('takeaway');
@@ -761,28 +760,28 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
       t.replaceChildren(chosen.length ? `Add at least one more model to compare it with ${chosen[0].model}.` : 'Pick two to five models to put them side by side.');
       return;
     }
-    const scored = chosen.filter(m => m.score.coding != null);
+    const scored = chosen.filter(m => m.score.intelligence != null);
     const cheap = [...chosen].sort((a, b) => blended(a) - blended(b))[0];
     const dear = [...chosen].sort((a, b) => blended(b) - blended(a))[0];
     const parts = [];
     if (scored.length) {
-      const top = [...scored].sort((a, b) => b.score.coding - a.score.coding)[0];
+      const top = [...scored].sort((a, b) => b.score.intelligence - a.score.intelligence)[0];
       if (top === cheap) {
-        parts.push(el('b', null, top.model), ` has the best Coding Index here (${score(top.score.coding)}) and is also the cheapest at your mix: `,
+        parts.push(el('b', null, top.model), ` has the best Intelligence Index here (${score(top.score.intelligence)}) and is also the cheapest at your mix: `,
           el('b', null, `${credits(request(top))} credits`), ' per agent request.');
       } else {
         const r = request(top) / request(cheap);
-        parts.push(el('b', null, top.model), ` has the best Coding Index here (${score(top.score.coding)}). `,
+        parts.push(el('b', null, top.model), ` has the best Intelligence Index here (${score(top.score.intelligence)}). `,
           el('b', null, cheap.model), ' costs ', el('b', null, `${times(r)} less`), ' per agent request');
-        parts.push(cheap.score.coding != null ? `, with ${Math.round(cheap.score.coding / top.score.coding * 100)}% of that score.` : '.');
+        parts.push(cheap.score.intelligence != null ? `, with ${Math.round(cheap.score.intelligence / top.score.intelligence * 100)}% of that score.` : '.');
       }
     } else {
-      parts.push('None of these models has a Coding Index yet. ', el('b', null, cheap.model), ' is the cheapest at your mix, ',
+      parts.push('None of these models has a Intelligence Index yet. ', el('b', null, cheap.model), ' is the cheapest at your mix, ',
         el('b', null, `${times(request(dear) / request(cheap))} less`), ` than ${dear.model} per agent request.`);
     }
-    const missing = chosen.filter(m => m.score.coding == null);
+    const missing = chosen.filter(m => m.score.intelligence == null);
     if (scored.length && missing.length) {
-      parts.push(' ', el('span', 'muted', `${missing.map(m => m.model).join(', ')} ${missing.length > 1 ? 'have' : 'has'} no Coding Index yet.`));
+      parts.push(' ', el('span', 'muted', `${missing.map(m => m.model).join(', ')} ${missing.length > 1 ? 'have' : 'has'} no Intelligence Index yet.`));
     }
     t.replaceChildren(...parts);
   }

@@ -125,6 +125,7 @@ h1 {
 .f-group { display: flex; flex-direction: column; gap: 10px; }
 .f-label { font: 500 11px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .f-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.f-hint { margin: 0; color: var(--ink-3); font-size: 12px; line-height: 1.4; }
 .fchip {
   appearance: none; display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px;
   border: 1px solid var(--rule-strong); border-radius: 999px; background: transparent; color: var(--ink-2);
@@ -266,6 +267,8 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
         <div class="fb-pop filters" id="pop-filters" hidden>
           <div class="f-group" role="group" aria-labelledby="fl-provider"><span class="f-label" id="fl-provider">Provider</span><div class="f-chips" id="providers"></div></div>
           <div class="f-group" role="group" aria-labelledby="fl-class"><span class="f-label" id="fl-class">Class</span><div class="f-chips" id="categories"></div></div>
+          <div class="f-group" role="group" aria-labelledby="fl-period"><span class="f-label" id="fl-period">Released</span><div id="period"></div>
+            <p class="f-hint">Models their provider released in this period. Models without a known release date are left out while a period is set.</p></div>
           <div class="f-foot">
             <button type="button" class="f-clear" id="f-clear">Clear all</button>
             <button type="button" class="f-show" id="f-show">Show <span id="f-n">0</span> models</button>
@@ -288,6 +291,7 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
       <div class="card" id="card"></div>
       <p class="note" id="price-note"></p>
       <p class="note" id="unscored-note" hidden></p>
+      <p class="note" id="undated-note" hidden></p>
     </div>
 
     <footer>
@@ -336,8 +340,10 @@ function parseCSV(text) {
 
 const text = url => fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.text(); });
 const json = url => fetch(url, { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {})).catch(() => ({}));
-Promise.all([text('data/models.csv'), text('data/scores.csv'), json('data/meta.json'), json('data/scores-meta.json')])
-  .then(([models, scores, meta, scoresMeta]) => init(parseCSV(models), parseCSV(scores), meta, scoresMeta), err => {
+Promise.all([text('data/models.csv'), text('data/scores.csv'), json('data/meta.json'), json('data/scores-meta.json'),
+  text('data/release-dates.csv').catch(() => ''), json('data/release-mapping.json')])
+  .then(([models, scores, meta, scoresMeta, dates, releaseMap]) =>
+    init(parseCSV(models), parseCSV(scores), meta, scoresMeta, dates ? parseCSV(dates) : [], releaseMap), err => {
     console.error(err);
     const p = document.createElement('p');
     p.className = 'empty';
@@ -345,7 +351,7 @@ Promise.all([text('data/models.csv'), text('data/scores.csv'), json('data/meta.j
     document.getElementById('card').replaceChildren(p);
   });
 
-function init(ALL, SCORES, meta, scoresMeta) {
+function init(ALL, SCORES, meta, scoresMeta, DATES, RELEASE_MAP) {
   const KNOWN = [
     { name: 'OpenAI', color: '--s-openai' },
     { name: 'Anthropic', color: '--s-anthropic' },
@@ -356,7 +362,8 @@ function init(ALL, SCORES, meta, scoresMeta) {
   ];
   // Default tier only, joined with its scores. Models without the selected index are named under the list.
   const scoreOf = new Map(SCORES.map(s => [s.model, s]));
-  const DEFAULT = ALL.filter(m => m.tier === 'default').map(m => ({ ...m, score: scoreOf.get(m.model) || {} }));
+  const releasedOf = CopilotShared.releaseIndex(DATES, RELEASE_MAP);
+  const DEFAULT = ALL.filter(m => m.tier === 'default').map(m => ({ ...m, score: scoreOf.get(m.model) || {}, released: releasedOf(m.model) }));
   const MODELS = DEFAULT.filter(m => Object.keys(METRICS).some(k => m.score[k] != null));
   const hasScore = m => m.score[state.metric] != null;
 
@@ -401,15 +408,18 @@ function init(ALL, SCORES, meta, scoresMeta) {
   const query = new URLSearchParams(location.search);
   if (query.has('in') && validPct(Number(query.get('in')))) state.inPct = Number(query.get('in'));
   if (query.get('score') in METRICS) state.metric = query.get('score');
+  // Release period: the URL, else the one chosen on another page.
+  state.period = CopilotShared.startPeriod(query);
 
   const save = () => {
     const on = (all, sel) => (sel.size ? [...sel] : all);
     CopilotShared.write({ inPct: state.inPct, active: on(PROVIDERS.map(p => p.name), state.fp), known: PROVIDERS.map(p => p.name),
-      cats: on(CATEGORIES, state.fc), knownCats: CATEGORIES });
+      cats: on(CATEGORIES, state.fc), knownCats: CATEGORIES, released: state.period });
     try { localStorage.setItem('copilot-value-view', JSON.stringify({ metric: state.metric, sort: state.sort, dir: state.dir })); } catch {}
     const q = new URLSearchParams(location.search);
     if (state.metric === DEFAULT_METRIC) q.delete('score'); else q.set('score', state.metric);
     if (state.inPct === DEFAULT_IN) q.delete('in'); else q.set('in', state.inPct);
+    CopilotShared.writePeriod(q, state.period);
     const s = q.toString();
     try { history.replaceState(null, '', s ? '?' + s : location.pathname); } catch {}
   };
@@ -437,11 +447,14 @@ function init(ALL, SCORES, meta, scoresMeta) {
   }
   const provChips = chipsFor($('providers'), PROVIDERS.map(p => p.name), () => state.fp, colorOf);
   const catChips = chipsFor($('categories'), CATEGORIES, () => state.fc);
-  const clearFilters = () => { state.fp.clear(); state.fc.clear(); render(); };
+  const period = CopilotShared.periodControl({ host: $('period'), dates: DEFAULT.map(m => m.released),
+    get: () => state.period, set: p => { state.period = p; render(); } });
+  const clearFilters = () => { state.fp.clear(); state.fc.clear(); state.period = CopilotShared.ALL_PERIOD; render(); };
   $('f-clear').addEventListener('click', clearFilters);
   $('f-show').addEventListener('click', () => $('filters-btn').click());
 
-  const passes = m => (!state.fp.size || state.fp.has(m.provider)) && (!state.fc.size || state.fc.has(m.category));
+  const passes = (m, skip) => (!state.fp.size || state.fp.has(m.provider)) && (!state.fc.size || state.fc.has(m.category))
+    && (skip === 'period' || CopilotShared.inPeriod(m.released, state.period));
   const blended = m => { const r = state.inPct / 100; return r * m.input + (1 - r) * m.output; };
 
   // Pareto frontier: by price ascending (best score first on ties), keep each model that beats every cheaper one.
@@ -461,7 +474,8 @@ function init(ALL, SCORES, meta, scoresMeta) {
       b.setAttribute('aria-pressed', String(on));
       b.querySelector('.arrow').textContent = on ? (state.dir > 0 ? '↑' : '↓') : '';
     });
-    const nf = state.fp.size + state.fc.size;
+    const nf = state.fp.size + state.fc.size + (CopilotShared.isAllPeriod(state.period) ? 0 : 1);
+    period.sync();
     $('f-badge').hidden = !nf;
     $('f-badge').textContent = nf;
     $('filters-btn').classList.toggle('on', nf > 0);
@@ -474,12 +488,18 @@ function init(ALL, SCORES, meta, scoresMeta) {
     const uns = DEFAULT.filter(m => !hasScore(m) && passes(m));
     $('unscored-note').hidden = !uns.length;
     $('unscored-note').textContent = `Not ranked yet (no ${label}): ${uns.map(m => m.model).join(', ')}.`;
+    // With a release period, the models it can't place (no known date) are named, not silently dropped.
+    const undated = CopilotShared.isAllPeriod(state.period) ? [] : DEFAULT.filter(m => !m.released && passes(m, 'period'));
+    $('undated-note').hidden = !undated.length;
+    $('undated-note').textContent = undated.length
+      ? `${CopilotShared.undatedNote(undated.length)} while a release period is set: ${undated.map(m => m.model).join(', ')}.` : '';
     $('price-note').textContent = `Price: AI credits per 1M tokens at a ${state.inPct}/${100 - state.inPct} input/output mix, list price, no caching. `
       + 'Hover a price for the split. Bar length follows a square-root scale so cheap models stay visible.';
 
     if (!pts.length) {
       $('picks').replaceChildren();
-      const p = el('p', 'empty', 'No scored model matches these filters. ');
+      const p = el('p', 'empty', CopilotShared.isAllPeriod(state.period) ? 'No scored model matches these filters. '
+        : `No scored model released ${CopilotShared.periodRange(state.period)} matches these filters. `);
       const b = el('button', null, 'Clear filters');
       b.type = 'button';
       b.addEventListener('click', clearFilters);
@@ -605,6 +625,7 @@ function init(ALL, SCORES, meta, scoresMeta) {
     if (m && hasScore(m)) {
       if (state.fp.size) state.fp.add(m.provider);
       if (state.fc.size) state.fc.add(m.category);
+      if (!CopilotShared.inPeriod(m.released, state.period)) state.period = CopilotShared.ALL_PERIOD;
     }
   }
   render();

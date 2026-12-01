@@ -57,7 +57,7 @@ window.CopilotShared = (() => {
     // Flip to the right edge when the panel would overflow the window.
     pop.classList.remove('end');
     if (pop.getBoundingClientRect().right > document.documentElement.clientWidth - 16) pop.classList.add('end');
-    pop.querySelector('input, button:not(.gl)')?.focus({ preventScroll: true });
+    pop.querySelector('input, select, button:not(.gl)')?.focus({ preventScroll: true });
   }
   document.querySelectorAll('.steps-btn, .fb-btn').forEach(btn => {
     btn.addEventListener('click', e => {
@@ -108,6 +108,8 @@ window.CopilotShared = (() => {
       const v = Number(document.getElementById('credits').value) || 0;
       return v.toLocaleString('en-US');
     },
+    // data-sum="period": the release period's label, kept on the control by periodControl().
+    period: () => document.querySelector('.period')?.dataset.label ?? null,
   };
   const sumBtns = [...document.querySelectorAll('.fb-btn[data-sum]')];
   function refresh() {
@@ -118,9 +120,9 @@ window.CopilotShared = (() => {
       if (out && v != null && out.textContent !== v) out.textContent = v;
     });
   }
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; refresh(); }); } };
   if (sumBtns.length) {
-    let queued = false;
-    const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; refresh(); }); } };
     const mo = new MutationObserver(later);
     document.querySelectorAll('.fb-pop').forEach(p => {
       mo.observe(p, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-pressed', 'class', 'hidden'] });
@@ -214,5 +216,164 @@ window.CopilotShared = (() => {
     };
   }
 
-  return { REQUEST_TOKENS, CREDIT_USD, credits, usd, read, write, restore, takeFocus, pageLinks, hint, pinnable };
+  // Release period: keep the models their provider released in a span of months.
+  // A period is { preset: 'all' | '3m' | '6m' | 'ytd' } or { from: 'YYYY-MM', to: 'YYYY-MM' }.
+  // Presets are relative to the current month, so a saved "Last 3 months" stays current.
+  // It follows the reader across pages (shared state `released`) and is kept in the URL
+  // (?rel=3m, or ?from=2026-09&to=2026-11).
+  const PRESETS = [
+    { id: '3m', label: 'Last 3 months' },
+    { id: '6m', label: 'Last 6 months' },
+    { id: 'ytd', label: 'This year' },
+    { id: 'all', label: 'All' },
+  ];
+  const ALL_PERIOD = Object.freeze({ preset: 'all' });
+  const isMonth = s => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+  const monthKey = t => new Date(t).toISOString().slice(0, 7);
+  const monthStart = k => Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, 1);
+  const monthEnd = k => Date.UTC(+k.slice(0, 4), +k.slice(5, 7), 1) - 1;
+  const addMonths = (k, n) => monthKey(Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1 + n, 1));
+  const thisMonth = () => monthKey(Date.now());
+  const fmtMonth = (k, year = true) => new Date(monthStart(k)).toLocaleDateString('en-US',
+    { month: 'short', ...(year && { year: 'numeric' }), timeZone: 'UTC' });
+
+  // Anything malformed reads as All; a reversed range is swapped.
+  function normPeriod(p) {
+    if (p && PRESETS.some(x => x.id === p.preset)) return p.preset === 'all' ? ALL_PERIOD : { preset: p.preset };
+    if (p && isMonth(p.from) && isMonth(p.to)) return p.from <= p.to ? { from: p.from, to: p.to } : { from: p.to, to: p.from };
+    return ALL_PERIOD;
+  }
+  const isAllPeriod = p => normPeriod(p).preset === 'all';
+  const samePeriod = (a, b) => { a = normPeriod(a); b = normPeriod(b); return a.preset === b.preset && a.from === b.from && a.to === b.to; };
+  // The months a period covers: { from, to, lo, hi } (hi is the last millisecond of `to`), or null for All.
+  function resolvePeriod(p) {
+    p = normPeriod(p);
+    if (p.preset === 'all') return null;
+    const now = thisMonth();
+    const from = p.preset === '3m' ? addMonths(now, -2) : p.preset === '6m' ? addMonths(now, -5)
+      : p.preset === 'ytd' ? now.slice(0, 4) + '-01' : p.from;
+    const to = p.preset ? now : p.to;
+    return { from, to, lo: monthStart(from), hi: monthEnd(to) };
+  }
+  // A release date (YYYY-MM-DD) inside the period. With a period set, an unknown date is outside it.
+  function inPeriod(date, p) {
+    const r = resolvePeriod(p);
+    if (!r) return true;
+    if (!date) return false;
+    const t = Date.parse(date + 'T00:00:00Z');
+    return t >= r.lo && t <= r.hi;
+  }
+  // "Sep 2026", "Sep – Nov 2026", "Dec 2025 – Feb 2026".
+  function periodRange(p) {
+    const r = resolvePeriod(p);
+    if (!r) return 'All';
+    if (r.from === r.to) return fmtMonth(r.from);
+    return r.from.slice(0, 4) === r.to.slice(0, 4)
+      ? `${fmtMonth(r.from, false)} – ${fmtMonth(r.to)}` : `${fmtMonth(r.from)} – ${fmtMonth(r.to)}`;
+  }
+  // Short name for the filter button: the preset's name, or the range.
+  function periodLabel(p) {
+    p = normPeriod(p);
+    return p.preset ? PRESETS.find(x => x.id === p.preset).label : periodRange(p);
+  }
+  // From the URL: a period, or null when the link doesn't set one.
+  function readPeriod(q) {
+    if (q.has('rel')) { const p = normPeriod({ preset: q.get('rel') }); if (p.preset === q.get('rel')) return p; }
+    if (isMonth(q.get('from')) && isMonth(q.get('to'))) return normPeriod({ from: q.get('from'), to: q.get('to') });
+    return null;
+  }
+  function writePeriod(q, p) {
+    p = normPeriod(p);
+    ['rel', 'from', 'to'].forEach(k => q.delete(k));
+    if (p.preset && p.preset !== 'all') q.set('rel', p.preset);
+    else if (p.from) { q.set('from', p.from); q.set('to', p.to); }
+  }
+  // The page's starting period: the URL, else what the reader chose on another page, else All.
+  function startPeriod(q) {
+    return readPeriod(q) || normPeriod(read().released);
+  }
+  // Copilot model name → release date (YYYY-MM-DD) or null, through the name mapping.
+  function releaseIndex(rows, mapping) {
+    const dateOf = new Map(rows.map(r => [r.model, r.release_date]));
+    return name => (mapping && mapping[name] ? dateOf.get(mapping[name]) || null : null);
+  }
+  // "9 models with no known release date are hidden"
+  function undatedNote(n) {
+    return `${n} model${n > 1 ? 's' : ''} with no known release date ${n > 1 ? 'are' : 'is'} hidden`;
+  }
+
+  // The panel's contents: From and To months, then the quick picks. `dates` are the release dates
+  // the page shows (the month list runs from the earliest one to this month). set(p) is called on
+  // every change; the page then re-renders and calls sync().
+  function periodControl({ host, dates, get, set }) {
+    const known = dates.filter(Boolean).map(d => d.slice(0, 7)).sort();
+    const cur = resolvePeriod(get());
+    let first = known[0] || thisMonth();
+    let last = thisMonth();
+    if (cur && cur.from < first) first = cur.from;
+    if (cur && cur.to > last) last = cur.to;
+    const months = [];
+    for (let k = first; k <= last; k = addMonths(k, 1)) months.push(k);
+
+    const root = document.createElement('div');
+    root.className = 'period';
+    const range = document.createElement('div');
+    range.className = 'period-range';
+    const select = (label) => {
+      const l = document.createElement('label');
+      const t = document.createElement('span');
+      t.className = 'period-k';
+      t.textContent = label;
+      const wrap = document.createElement('span');
+      wrap.className = 'period-sel';
+      const s = document.createElement('select');
+      // Newest first: recent months are the usual pick.
+      s.append(...[...months].reverse().map(k => new Option(fmtMonth(k), k)));
+      wrap.append(s);
+      wrap.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>');
+      l.append(t, wrap);
+      return { l, s };
+    };
+    const from = select('From'), to = select('To');
+    const dash = document.createElement('span');
+    dash.className = 'period-dash';
+    dash.setAttribute('aria-hidden', 'true');
+    dash.textContent = '–';
+    range.append(from.l, dash, to.l);
+
+    const presets = document.createElement('div');
+    presets.className = 'period-presets';
+    presets.setAttribute('role', 'group');
+    presets.setAttribute('aria-label', 'Quick picks');
+    const btns = PRESETS.map(x => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pp';
+      b.textContent = x.label;
+      b.addEventListener('click', () => set(normPeriod({ preset: x.id })));
+      presets.append(b);
+      return { b, id: x.id };
+    });
+    const onSelect = () => set(normPeriod({ from: from.s.value, to: to.s.value }));
+    from.s.addEventListener('change', onSelect);
+    to.s.addEventListener('change', onSelect);
+    root.append(range, presets);
+    host.replaceChildren(root);
+
+    function sync() {
+      const p = normPeriod(get());
+      const r = resolvePeriod(p);
+      from.s.value = r ? r.from : months[0];
+      to.s.value = r ? r.to : months[months.length - 1];
+      btns.forEach(({ b, id }) => b.setAttribute('aria-pressed', String(p.preset === id)));
+      root.dataset.label = periodLabel(p);
+      later();
+    }
+    sync();
+    return { sync };
+  }
+
+  return { REQUEST_TOKENS, CREDIT_USD, credits, usd, read, write, restore, takeFocus, pageLinks, hint, pinnable,
+    ALL_PERIOD, normPeriod, isAllPeriod, samePeriod, resolvePeriod, inPeriod, periodRange, periodLabel,
+    readPeriod, writePeriod, startPeriod, releaseIndex, undatedNote, periodControl };
 })();

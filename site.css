@@ -168,6 +168,36 @@
 .fb-pop .link-btn { font-size: 12px; padding: 4px 0; }
 .fb-pop .fb-reset { display: block; margin-top: 8px; }
 
+/* Release period (shared.js periodControl): From and To months, then quick picks */
+.period { display: grid; gap: 12px; }
+.period-range { display: flex; align-items: flex-end; gap: 8px; }
+.period-range label { display: grid; gap: 6px; flex: 1; min-width: 0; }
+.period-k { font: 400 12px/1 var(--font-sans); color: var(--ink-3); }
+.period-sel { position: relative; display: block; }
+.period-sel select {
+  appearance: none; width: 100%; min-width: 9.5rem; min-height: 34px; padding: 0 30px 0 10px;
+  border: 1px solid var(--rule-strong); border-radius: 8px; background: var(--surface);
+  color: var(--ink); font: 400 13px/1 var(--font-sans); font-variant-numeric: tabular-nums; cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.period-sel select:hover { background: var(--hover); }
+.period-sel select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.period-sel svg {
+  position: absolute; right: 10px; top: 50%; width: 12px; height: 12px; margin-top: -6px; pointer-events: none;
+  fill: none; stroke: var(--ink-3); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.period-dash { padding-bottom: 10px; color: var(--ink-3); }
+.period-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.period-presets .pp {
+  appearance: none; padding: 7px 11px; border: 1px solid var(--rule-strong); border-radius: 999px;
+  background: var(--surface); color: var(--ink-2); font: 400 12px/1 var(--font-sans); white-space: nowrap; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.period-presets .pp:hover { background: var(--hover); color: var(--ink); }
+.period-presets .pp[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 .5px var(--ink); }
+.period-presets .pp:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.fb-count .undated { color: var(--ink-3); }
+
 /* Toolbar: how the chart is drawn, right above it */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 20px 0 0; }
 .tb-group { display: inline-flex; align-items: center; gap: 10px; }

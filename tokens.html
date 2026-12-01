@@ -621,6 +621,14 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
         <p class="fb-hint">GitHub’s own capability tiers: Lightweight, Versatile, Powerful.</p>
       </div>
     </div>
+    <div class="fb-item">
+      <button type="button" class="fb-btn" aria-expanded="false" aria-controls="pop-released" data-sum="period"><span class="fb-k">Released</span><span class="fb-v">All</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button>
+      <div class="fb-pop" id="pop-released" hidden>
+        <div class="fb-head"><span id="fl-released">Released</span></div>
+        <div class="fb-ctrl" role="group" aria-labelledby="fl-released" id="released"></div>
+        <p class="fb-hint">Models their provider released in this period. Models without a known release date are left out while a period is set.</p>
+      </div>
+    </div>
     <span class="fb-pair"><label class="chip check" id="long-chip"><input type="checkbox" id="long"><span class="key-bar long"></span>Long-context tiers <span class="n" id="long-n"></span></label><button class="gl" data-gl="long"></button></span>
     <span class="fb-count" aria-live="polite"><span id="f-count"></span><button type="button" class="link-btn" id="reset" hidden>Reset filters</button></span>
   </div>
@@ -755,7 +763,11 @@ Promise.all([
   fetch('data/meta.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
   // Scores only feed the runway's Intelligence column; the page works without them.
   fetch('data/scores.csv', { cache: 'no-cache' }).then(r => (r.ok ? r.text() : '')).catch(() => ''),
-]).then(([csv, meta, scores]) => init(parseCSV(csv), meta, scores ? parseCSV(scores) : []), err => {
+  // Release dates feed the Released filter; without them every model counts as undated.
+  fetch('data/release-dates.csv', { cache: 'no-cache' }).then(r => (r.ok ? r.text() : '')).catch(() => ''),
+  fetch('data/release-mapping.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+]).then(([csv, meta, scores, dates, releaseMap]) =>
+  init(parseCSV(csv), meta, scores ? parseCSV(scores) : [], dates ? parseCSV(dates) : [], releaseMap), err => {
   console.error(err);
   const p = document.createElement('p');
   p.className = 'empty';
@@ -763,7 +775,7 @@ Promise.all([
   document.getElementById('chart').replaceChildren(p);
 });
 
-function init(MODELS, meta, SCORES) {
+function init(MODELS, meta, SCORES, DATES, RELEASE_MAP) {
   const KNOWN = [
     { name: 'OpenAI', color: '--s-openai' },
     { name: 'Anthropic', color: '--s-anthropic' },
@@ -772,6 +784,9 @@ function init(MODELS, meta, SCORES) {
     { name: 'xAI', color: '--s-xai' },
     { name: 'Moonshot AI', color: '--s-moonshot' },
   ];
+  // Release date of each entry; a long-context tier shares its model's.
+  const releasedOf = CopilotShared.releaseIndex(DATES, RELEASE_MAP);
+  MODELS.forEach(m => { m.released = releasedOf(m.model); });
   // Known providers in their order, then any that appeared in the source since, in grey.
   const present = new Set(MODELS.map(m => m.provider));
   const PROVIDERS = [
@@ -867,9 +882,11 @@ function init(MODELS, meta, SCORES) {
   if (query.has('credits') && validCredits(Number(query.get('credits')))) state.credits = Number(query.get('credits'));
   if (query.has('in') && validPct(Number(query.get('in')))) state.inPct = Number(query.get('in'));
   if (query.get('period') === 'day' || query.get('period') === 'month') state.period = query.get('period');
+  // Release period (not to be confused with state.period, month or working day): the URL, else the one chosen on another page.
+  state.released = CopilotShared.startPeriod(query);
 
   const save = () => {
-    CopilotShared.write({ inPct: state.inPct, active: [...state.active], known: PROVIDERS.map(p => p.name), cats: [...state.cats], knownCats: CATEGORIES });
+    CopilotShared.write({ inPct: state.inPct, active: [...state.active], known: PROVIDERS.map(p => p.name), cats: [...state.cats], knownCats: CATEGORIES, released: state.released });
     try { localStorage.setItem(STORE, JSON.stringify({ credits: state.credits, inPct: state.inPct, view: state.view, unit: state.unit, period: state.period,
       active: [...state.active], known: PROVIDERS.map(p => p.name), cats: [...state.cats], knownCats: CATEGORIES, long: state.long,
       pace: state.pace, rwOrder: state.rwOrder })); } catch {}
@@ -878,6 +895,7 @@ function init(MODELS, meta, SCORES) {
     if (isDefault) { q.delete('credits'); q.delete('in'); }
     else { q.set('credits', state.credits); q.set('in', state.inPct); }
     if (state.period === 'day') q.set('period', 'day'); else q.delete('period');
+    CopilotShared.writePeriod(q, state.released);
     const s = q.toString();
     try { history.replaceState(null, '', s ? '?' + s : location.pathname); } catch {}
   };
@@ -945,15 +963,21 @@ function init(MODELS, meta, SCORES) {
     $('categories').append(b);
   });
 
+  const released = CopilotShared.periodControl({ host: $('released'), dates: MODELS.map(m => m.released),
+    get: () => state.released, set: p => { state.released = p; render(); } });
+
   const passes = (m, skip) =>
     (skip === 'provider' || state.active.has(m.provider))
     && (skip === 'cat' || state.cats.has(m.category))
-    && (skip === 'long' || state.long || m.tier !== 'long');
-  const isFiltered = () => state.active.size < PROVIDERS.length || state.cats.size < CATEGORIES.length || state.long;
+    && (skip === 'long' || state.long || m.tier !== 'long')
+    && (skip === 'period' || CopilotShared.inPeriod(m.released, state.released));
+  const isFiltered = () => state.active.size < PROVIDERS.length || state.cats.size < CATEGORIES.length || state.long
+    || !CopilotShared.isAllPeriod(state.released);
   function resetFilters() {
     PROVIDERS.forEach(p => state.active.add(p.name));
     CATEGORIES.forEach(c => state.cats.add(c));
     state.long = false;
+    state.released = CopilotShared.ALL_PERIOD;
     render();
   }
 
@@ -1051,6 +1075,7 @@ function init(MODELS, meta, SCORES) {
     chips.forEach((c, name) => syncChip(c, state.active.has(name), MODELS.filter(m => m.provider === name && passes(m, 'provider')).length));
     catChips.forEach((c, name) => syncChip(c, state.cats.has(name), MODELS.filter(m => m.category === name && passes(m, 'cat')).length));
     $('long').checked = state.long;
+    released.sync();
     $('long-n').textContent = MODELS.filter(m => m.tier === 'long' && passes(m, 'long')).length;
     $('legend-long').hidden = !state.long;
 
@@ -1170,7 +1195,11 @@ function init(MODELS, meta, SCORES) {
       $('fx-range').textContent = '—';
       $('example').textContent = '';
     }
-    $('f-count').replaceChildren('Showing ', el('b', null, String(ok ? list.length : 0)), ` of ${MODELS.length} entries`);
+    // With a release period, say how many entries it can't place (no known release date).
+    const undated = CopilotShared.isAllPeriod(state.released) ? 0
+      : new Set(MODELS.filter(m => !m.released && passes(m, 'period')).map(m => m.model)).size;
+    $('f-count').replaceChildren('Showing ', el('b', null, String(ok ? list.length : 0)), ` of ${MODELS.length} entries`,
+      ...(undated ? [el('span', 'undated', ` · ${CopilotShared.undatedNote(undated)}`)] : []));
     $('reset').hidden = !isFiltered();
     $('axis-title').textContent = state.unit === 'requests'
       ? `Agent requests of ${tokens(REQUEST_TOKENS)} tokens ${isDay() ? 'per working day' : 'per month'}, ${state.inPct}/${100 - state.inPct} input/output mix`
@@ -1426,6 +1455,7 @@ function init(MODELS, meta, SCORES) {
   if (focused) {
     state.active.add(focused.provider);
     state.cats.add(focused.category);
+    if (!CopilotShared.inPeriod(focused.released, state.released)) state.released = CopilotShared.ALL_PERIOD;
     render();
     const { r, parts } = rows.get(focused.id);
     r.scrollIntoView({ block: 'center' });

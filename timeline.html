@@ -410,6 +410,14 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
         <p class="fb-hint">GitHub’s own capability tiers: Lightweight, Versatile, Powerful.</p>
       </div>
     </div>
+    <div class="fb-item">
+      <button type="button" class="fb-btn" aria-expanded="false" aria-controls="pop-period" data-sum="period"><span class="fb-k">Released</span><span class="fb-v">All</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button>
+      <div class="fb-pop" id="pop-period" hidden>
+        <div class="fb-head"><span id="fl-period">Released</span></div>
+        <div class="fb-ctrl" role="group" aria-labelledby="fl-period" id="period"></div>
+        <p class="fb-hint">The chart zooms to the models their provider released in this period. Models without a known release date are left out while a period is set.</p>
+      </div>
+    </div>
     <span class="fb-count" aria-live="polite"><span id="f-count"></span><button type="button" class="link-btn" id="reset" hidden>Reset filters</button></span>
   </div>
 
@@ -527,9 +535,9 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
   const toTime = s => Date.parse(s + 'T00:00:00Z');
   // Default tier only, joined with scores and release date. Models without a date are listed under the chart.
   const scoreOf = new Map(SCORES.map(s => [s.model, s]));
-  const dateOf = new Map(DATES.map(d => [d.model, d.release_date]));
+  const releasedOf = CopilotShared.releaseIndex(DATES, RELEASE_MAP);
   const DEFAULT = ALL.filter(m => m.tier === 'default').map(m => {
-    const released = RELEASE_MAP[m.model] ? dateOf.get(RELEASE_MAP[m.model]) || null : null;
+    const released = releasedOf(m.model);
     return { ...m, score: scoreOf.get(m.model) || {}, released, t: released ? toTime(released) : null };
   });
   const DATED = DEFAULT.filter(m => m.t != null);
@@ -546,6 +554,7 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
 
   const fmtDate = s => new Date(s + 'T00:00:00').toLocaleDateString('en-US', { dateStyle: 'long' });
   const fmtMonth = t => new Date(t).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const fmtDay = t => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   $('updated').textContent = [meta.updated && 'Prices updated ' + fmtDate(meta.updated),
     scoresMeta.updated && 'scores updated ' + fmtDate(scoresMeta.updated)].filter(Boolean).join(', ');
   // The right edge of the chart: the step lines run up to the latest data.
@@ -587,15 +596,18 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
   // A threshold from an old ?score=coding link was on another scale: drop it.
   if (query.has('min') && query.get('score') !== 'coding' && validPct(Number(query.get('min')))) state.min[state.metric] = Number(query.get('min'));
   if (query.has('in') && validPct(Number(query.get('in')))) state.inPct = Number(query.get('in'));
+  // Release period: the URL, else the one chosen on another page.
+  state.period = CopilotShared.startPeriod(query);
 
   const save = () => {
-    CopilotShared.write({ inPct: state.inPct, active: [...state.active], known: PROVIDERS.map(p => p.name), cats: [...state.cats], knownCats: CATEGORIES });
+    CopilotShared.write({ inPct: state.inPct, active: [...state.active], known: PROVIDERS.map(p => p.name), cats: [...state.cats], knownCats: CATEGORIES, released: state.period });
     try { localStorage.setItem(STORE, JSON.stringify({ view: state.view, metric: state.metric, min: state.min })); } catch {}
     const q = new URLSearchParams(location.search);
     if (state.view === DEFAULT_VIEW) q.delete('y'); else q.set('y', state.view);
     if (state.metric === DEFAULT_METRIC) q.delete('score'); else q.set('score', state.metric);
     if (state.min[state.metric] === METRICS[state.metric].min) q.delete('min'); else q.set('min', state.min[state.metric]);
     if (state.inPct === DEFAULT_IN) q.delete('in'); else q.set('in', state.inPct);
+    CopilotShared.writePeriod(q, state.period);
     const s = q.toString();
     try { history.replaceState(null, '', s ? '?' + s : location.pathname); } catch {}
   };
@@ -646,13 +658,20 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
     $('categories').append(b);
   });
 
+  // Release period
+  const period = CopilotShared.periodControl({ host: $('period'), dates: DATED.map(m => m.released),
+    get: () => state.period, set: p => { state.period = p; render(); } });
+
   const passes = (m, skip) =>
     (skip === 'provider' || state.active.has(m.provider))
-    && (skip === 'cat' || state.cats.has(m.category));
-  const isFiltered = () => state.active.size < PROVIDERS.length || state.cats.size < CATEGORIES.length;
+    && (skip === 'cat' || state.cats.has(m.category))
+    && (skip === 'period' || CopilotShared.inPeriod(m.released, state.period));
+  const isFiltered = () => state.active.size < PROVIDERS.length || state.cats.size < CATEGORIES.length
+    || !CopilotShared.isAllPeriod(state.period);
   function resetFilters() {
     PROVIDERS.forEach(p => state.active.add(p.name));
     CATEGORIES.forEach(c => state.cats.add(c));
+    state.period = CopilotShared.ALL_PERIOD;
     render();
   }
 
@@ -686,12 +705,18 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
     for (let t = 0; t <= top + 1e-9; t += step) ticks.push(Math.round(t * 1000) / 1000);
     return { top, ticks };
   }
-  // Month ticks: the first of every 1, 2, 3, 6 or 12 months, at most n of them.
+  // Month ticks: the first of every 1, 2, 3, 6 or 12 months, at most n of them. A short span
+  // (a release period of a month or two) also gets the 15th, so the axis still has a scale.
   function monthTicks(lo, hi, n) {
     const first = new Date(lo);
-    let y = first.getUTCFullYear(), mo = first.getUTCMonth() + 1;
-    const all = [];
-    for (let t = Date.UTC(y, mo, 1); t <= hi; t = Date.UTC(y, ++mo, 1)) all.push(t);
+    let y = first.getUTCFullYear(), mo = first.getUTCMonth();
+    const all = [], mid = [];
+    for (let t = Date.UTC(y, mo, 1); t <= hi; t = Date.UTC(y, ++mo, 1)) {
+      if (t >= lo) all.push(t);
+      const m15 = Date.UTC(y, mo, 15);
+      if (m15 >= lo && m15 <= hi) mid.push(m15);
+    }
+    if (all.length + mid.length <= n && all.length < 3) return [...all, ...mid].sort((a, b) => a - b);
     const every = [1, 2, 3, 6, 12].find(k => Math.ceil(all.length / k) <= n) || 12;
     // Keep the months that divide evenly (Jan, Apr, Jul, Oct for quarters), so January is always a tick when shown.
     return all.filter(t => new Date(t).getUTCMonth() % every === 0);
@@ -725,9 +750,11 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
     $('h1').replaceChildren(...(byPrice
       ? ['How fast is ', el('span', null, METRICS[k].headline), ' getting cheaper?']
       : ['How fast are models getting better at ', el('span', null, 'everything'), '?']));
+    const released = CopilotShared.isAllPeriod(state.period) ? '' : `, released ${CopilotShared.periodRange(state.period)}`;
     $('svg-title').textContent = byPrice
-      ? `Copilot models by release date and blended price, with the cheapest model scoring at least ${min} on the ${label} over time`
-      : `Copilot models by release date and ${label}, with the best score over time`;
+      ? `Copilot models by release date and blended price${released}, with the cheapest model scoring at least ${min} on the ${label} over time`
+      : `Copilot models by release date and ${label}${released}, with the best score over time`;
+    period.sync();
 
     const shown = m => byPrice || m.score[k] != null;
     const syncChip = ({ b, n }, on, count) => {
@@ -753,11 +780,11 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
 
     // Under the chart: models with no score (Score view) and models with no release date.
     const missing = [...(byPrice ? [] : unscored.map(p => ({ m: p.m, why: 'not scored yet' }))),
-      ...UNDATED.filter(m => passes(m)).map(m => ({ m, why: 'no release date' }))];
+      ...UNDATED.filter(m => passes(m, 'period')).map(m => ({ m, why: 'no release date' }))];
     $('unscored').hidden = !missing.length;
     $('unscored-title').textContent = `Not on the chart · ${missing.length}`;
     $('unscored-text').textContent = byPrice
-      ? 'These Copilot models have no release date in data/release-dates.csv yet.'
+      ? 'These Copilot models have no known release date yet, so they are not plotted.'
       : `These Copilot models have no ${label} on Artificial Analysis yet${missing.some(x => x.why === 'no release date') ? ', or no release date' : ''}, so they are not plotted.`;
     $('unscored-list').replaceChildren(...missing.map(({ m, why }) => {
       const li = el('li');
@@ -797,15 +824,27 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
     const what = `${min}+ on ${METRICS[k].short}`;
     const parts = [];
     const a = steps[0], b = steps[steps.length - 1];
+    // With a release period, the sentence covers only that period; one that ended before today says so.
+    const per = CopilotShared.resolvePeriod(state.period);
+    const range = per && CopilotShared.periodRange(state.period);
+    const ended = per && per.hi < NOW;
+    if (range && steps.length > 1) parts.push(`${range}: `);
+    // In a short release period (a few weeks between the first and last step), count in days and name the days.
+    const days = steps.length > 1 ? Math.round((b.t - a.t) / DAY) : 0;
+    const short = !!per && steps.length > 1 && days < 45;
+    const when = t => (short ? `on ${fmtDay(t)}` : `in ${fmtMonth(t)}`);
     if (byPrice) {
       const n = steps.length > 1 ? Math.round((b.t - a.t) / (DAY * 30.44)) : 0;
-      if (!steps.length) parts.push(`No model scores ${what}. Lower the threshold.`);
-      else if (steps.length === 1) parts.push(el('b', null, b.m.model), ` is the cheapest model scoring ${what} since ${fmtMonth(b.t)}: ${credits(b.price)} credits per 1M tokens.`);
-      else parts.push(el('b', null, `${ratio(a.price / b.price)}× cheaper${n >= 1 ? ` in ${n} month${n > 1 ? 's' : ''}` : ''}.`),
-        ` Scoring ${what} cost ${credits(a.price)} credits per 1M tokens in ${fmtMonth(a.t)}, ${credits(b.price)} today (${b.m.model}).`);
+      const span = short ? (days >= 1 ? ` in ${days} day${days > 1 ? 's' : ''}` : '') : n >= 1 ? ` in ${n} month${n > 1 ? 's' : ''}` : '';
+      if (!steps.length) parts.push(`No model${range ? ` released ${range}` : ''} scores ${what}. Lower the threshold${range ? ' or widen the period' : ''}.`);
+      else if (steps.length === 1) parts.push(el('b', null, b.m.model), range
+        ? ` is the cheapest model released ${range} scoring ${what}: ${credits(b.price)} credits per 1M tokens.`
+        : ` is the cheapest model scoring ${what} since ${fmtMonth(b.t)}: ${credits(b.price)} credits per 1M tokens.`);
+      else parts.push(el('b', null, `${ratio(a.price / b.price)}× cheaper${span}.`),
+        ` Scoring ${what} cost ${credits(a.price)} credits per 1M tokens ${when(a.t)}, ${credits(b.price)} ${ended ? when(b.t) : 'today'} (${b.m.model}).`);
     } else {
       parts.push(el('b', null, `Best ${METRICS[k].short} score: ${steps.length > 1 ? score(a.s) + ' → ' : ''}${score(b.s)}`),
-        steps.length > 1 ? ` from ${fmtMonth(a.t)} to ${fmtMonth(b.t)} (${b.m.model}).` : ` (${b.m.model}, ${fmtMonth(b.t)}).`);
+        steps.length > 1 ? ` from ${short ? fmtDay(a.t) : fmtMonth(a.t)} to ${short ? fmtDay(b.t) : fmtMonth(b.t)} (${b.m.model}).` : ` (${b.m.model}, ${fmtMonth(b.t)}).`);
     }
     // A step that rests on a temporary price, and models without a score.
     const notes = [];
@@ -821,11 +860,13 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
     $('chart').querySelector('.empty')?.remove();
     if (!points.length) {
       svg.setAttribute('height', 0);
-      const btn = el('button', 'link-btn', 'Reset filters');
+      // An empty period offers to show every period; otherwise, to reset all filters.
+      const onlyPeriod = !CopilotShared.isAllPeriod(state.period) && DATED.some(m => passes(m, 'period') && (state.view === 'price' || m.score[state.metric] != null));
+      const btn = el('button', 'link-btn', onlyPeriod ? 'Show all periods' : 'Reset filters');
       btn.type = 'button';
-      btn.addEventListener('click', resetFilters);
+      btn.addEventListener('click', onlyPeriod ? () => { state.period = CopilotShared.ALL_PERIOD; render(); } : resetFilters);
       const p = el('p', 'empty');
-      p.append('No model matches these filters. ', btn);
+      p.append(onlyPeriod ? `No model released ${CopilotShared.periodRange(state.period)} matches these filters. ` : 'No model matches these filters. ', btn);
       $('chart').append(p);
       return;
     }
@@ -839,10 +880,13 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
     const M = { top: 20, right: narrow ? 16 : 28, bottom: 52, left: narrow ? 44 : 60 };
     const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
 
-    // x: release dates with a little room either side, up to the latest data.
+    // x: release dates with a little room either side, up to the latest data. With a release
+    // period, the period itself (up to the latest data), so the chart zooms to it.
     const ts = points.map(p => p.t);
-    const tlo0 = Math.min(...ts), thi0 = Math.max(NOW, ...ts);
-    const pad = Math.max((thi0 - tlo0) * 0.03, 10 * DAY);
+    const per = CopilotShared.resolvePeriod(state.period);
+    const tlo0 = per ? Math.min(per.lo, ...ts) : Math.min(...ts);
+    const thi0 = per ? Math.max(Math.min(per.hi, NOW), ...ts, tlo0 + DAY) : Math.max(NOW, ...ts);
+    const pad = per ? Math.max((thi0 - tlo0) * 0.03, DAY) : Math.max((thi0 - tlo0) * 0.03, 10 * DAY);
     const tlo = tlo0 - pad, thi = thi0 + pad;
     const x = t => M.left + (t - tlo) / (thi - tlo) * iw;
     // y: price from 0 to a round value, or the score snapped to 5s or 10s.
@@ -869,9 +913,10 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
     monthTicks(tlo, thi, narrow ? 4 : 9).forEach((t, i) => {
       const d = new Date(t);
       const mon = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+      const label = d.getUTCDate() !== 1 ? `${d.getUTCDate()} ${mon}`
+        : d.getUTCMonth() === 0 || i === 0 ? `${mon} ${d.getUTCFullYear()}` : mon;
       grid.append(sv('line', { x1: x(t), x2: x(t), y1: M.top, y2: M.top + ih }));
-      ticks.append(sv('text', { class: 'tick', x: x(t), y: M.top + ih + 18, 'text-anchor': 'middle' },
-        d.getUTCMonth() === 0 || i === 0 ? `${mon} ${d.getUTCFullYear()}` : mon));
+      ticks.append(sv('text', { class: 'tick', x: x(t), y: M.top + ih + 18, 'text-anchor': 'middle' }, label));
     });
     yt.forEach(t => {
       grid.append(sv('line', { x1: M.left, x2: M.left + iw, y1: y(t), y2: y(t) }));
@@ -1036,6 +1081,7 @@ function init(ALL, SCORES, DATES, RELEASE_MAP, meta, scoresMeta) {
     if (state.view === 'score' && m.score[state.metric] == null) state.view = 'price';
     state.active.add(m.provider);
     state.cats.add(m.category);
+    if (!CopilotShared.inPeriod(m.released, state.period)) state.period = CopilotShared.ALL_PERIOD;
     render();
     const p = points.find(q => q.m === m);
     if (!p) return;

@@ -350,6 +350,14 @@ footer a { color: var(--ink-2); text-underline-offset: 3px; text-decoration-colo
           <p class="fb-hint">Coding agents re-read files and history at every step, so most of what they use is input.</p>
         </div>
       </div>
+      <div class="fb-item">
+        <button type="button" class="fb-btn" aria-expanded="false" aria-controls="pop-period" data-sum="period"><span class="fb-k">Released</span><span class="fb-v">All</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button>
+        <div class="fb-pop" id="pop-period" hidden>
+          <div class="fb-head"><span id="fl-period">Released</span></div>
+          <div class="fb-ctrl" role="group" aria-labelledby="fl-period" id="period"></div>
+          <p class="fb-hint">“Add a model” offers only the models their provider released in this period. Models already in the table stay.</p>
+        </div>
+      </div>
       <div class="tb-group"><span class="tb-k"><span id="fl-rows">Rows</span></span><div class="segmented" role="group" aria-labelledby="fl-rows"><button type="button" data-rows="all" aria-pressed="true">All</button><button type="button" data-rows="diff" aria-pressed="false">Differences only</button></div></div>
       </div>
     </section>
@@ -416,8 +424,10 @@ function parseCSV(text) {
 
 const text = url => fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.text(); });
 const json = url => fetch(url, { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {})).catch(() => ({}));
-Promise.all([text('data/models.csv'), text('data/scores.csv'), json('data/meta.json'), json('data/scores-meta.json'), json('data/aa-mapping.json')])
-  .then(([models, scores, meta, scoresMeta, mapping]) => init(parseCSV(models), parseCSV(scores), meta, scoresMeta, mapping), err => {
+Promise.all([text('data/models.csv'), text('data/scores.csv'), json('data/meta.json'), json('data/scores-meta.json'), json('data/aa-mapping.json'),
+  text('data/release-dates.csv').catch(() => ''), json('data/release-mapping.json')])
+  .then(([models, scores, meta, scoresMeta, mapping, dates, releaseMap]) =>
+    init(parseCSV(models), parseCSV(scores), meta, scoresMeta, mapping, dates ? parseCSV(dates) : [], releaseMap), err => {
     console.error(err);
     const p = document.createElement('p');
     p.className = 'empty';
@@ -425,7 +435,7 @@ Promise.all([text('data/models.csv'), text('data/scores.csv'), json('data/meta.j
     document.getElementById('cmp-wrap').replaceChildren(p);
   });
 
-function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
+function init(ALL, SCORES, meta, scoresMeta, MAPPING, DATES, RELEASE_MAP) {
   const MAX = 5;
   const KNOWN = [
     { name: 'OpenAI', color: '--s-openai' },
@@ -438,7 +448,9 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
   // One entry per model: its default tier, its long-context tier if any, and its scores.
   const scoreOf = new Map(SCORES.map(s => [s.model, s]));
   const longOf = new Map(ALL.filter(m => m.tier === 'long').map(m => [m.model, m]));
-  const MODELS = ALL.filter(m => m.tier === 'default').map(m => ({ ...m, long: longOf.get(m.model) || null, score: scoreOf.get(m.model) || {} }));
+  const releasedOf = CopilotShared.releaseIndex(DATES, RELEASE_MAP);
+  const MODELS = ALL.filter(m => m.tier === 'default').map(m => ({ ...m, long: longOf.get(m.model) || null, score: scoreOf.get(m.model) || {},
+    released: releasedOf(m.model) }));
   const byName = new Map(MODELS.map(m => [m.model, m]));
   const PROVIDERS = [...new Set(MODELS.map(m => m.provider))]
     .sort((a, b) => (KNOWN.findIndex(p => p.name === a) + 1 || 99) - (KNOWN.findIndex(p => p.name === b) + 1 || 99));
@@ -469,6 +481,8 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
   const query = new URLSearchParams(location.search);
   if (query.has('m')) state.models = clean(query.getAll('m'));
   if (query.has('in') && validPct(Number(query.get('in')))) state.inPct = Number(query.get('in'));
+  // Release period: narrows the model picker. The URL, else the one chosen on another page.
+  state.period = CopilotShared.startPeriod(query);
   if (!query.has('m') && !Array.isArray(shared.compare)) state.models = defaultPicks();
   const qBase = Number(query.get('base'));
   if (Number.isInteger(qBase) && qBase > 0 && qBase < state.models.length) state.base = qBase;
@@ -485,12 +499,13 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
   }
 
   const save = () => {
-    CopilotShared.write({ inPct: state.inPct, compare: state.models });
+    CopilotShared.write({ inPct: state.inPct, compare: state.models, released: state.period });
     try { localStorage.setItem(STORE, JSON.stringify({ diffOnly: state.diffOnly })); } catch {}
     const q = new URLSearchParams();
     state.models.forEach(n => q.append('m', n));
     if (state.base) q.set('base', state.base);
     if (state.inPct !== DEFAULT_IN) q.set('in', state.inPct);
+    CopilotShared.writePeriod(q, state.period);
     const s = q.toString();
     try { history.replaceState(null, '', s ? '?' + s : location.pathname); } catch {}
   };
@@ -604,6 +619,7 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
     $('mix-o').textContent = (100 - state.inPct) + '%';
     $('mix').setAttribute('aria-valuetext', `${state.inPct}% input, ${100 - state.inPct}% output`);
     document.querySelectorAll('[data-rows]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.rows === 'diff') === state.diffOnly)));
+    period.sync();
     renderChosen();
     renderTable();
     renderTakeaway();
@@ -807,7 +823,9 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
   let options = [], activeIdx = -1;
   function openList() {
     const q = input.value.trim().toLowerCase();
-    const match = m => !q || [m.model, m.provider, m.family, m.category].some(s => s.toLowerCase().includes(q));
+    const match = m => (!q || [m.model, m.provider, m.family, m.category].some(s => s.toLowerCase().includes(q)))
+      && CopilotShared.inPeriod(m.released, state.period);
+    const range = CopilotShared.isAllPeriod(state.period) ? null : CopilotShared.periodRange(state.period);
     const items = [];
     options = [];
     PROVIDERS.forEach(p => {
@@ -829,7 +847,8 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
         items.push(li);
       });
     });
-    if (!items.length) items.push(el('li', 'none', 'No model matches.'));
+    if (!items.length) items.push(el('li', 'none', range ? `No model released ${range} matches.` : 'No model matches.'));
+    else if (range) items.push(el('li', 'none', `Only models released ${range}.`));
     list.replaceChildren(...items);
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
@@ -875,6 +894,10 @@ function init(ALL, SCORES, meta, scoresMeta, MAPPING) {
       if (!list.hidden) { e.preventDefault(); closeList(); } else input.value = '';
     }
   });
+
+  // Release period: re-renders, and refreshes the picker list if it is open.
+  const period = CopilotShared.periodControl({ host: $('period'), dates: MODELS.map(m => m.released),
+    get: () => state.period, set: p => { state.period = p; render(); if (!list.hidden) openList(); } });
 
   // Controls
   $('mix').addEventListener('input', e => { state.inPct = Number(e.target.value); render(); });
